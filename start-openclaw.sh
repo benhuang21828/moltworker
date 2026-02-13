@@ -101,35 +101,21 @@ fi
 # ============================================================
 # ONBOARD (only if no config exists yet)
 # ============================================================
+# ============================================================
+# MANUAL CONFIG (Replace flaky 'openclaw onboard' wizard)
+# ============================================================
 if [ ! -f "$CONFIG_FILE" ]; then
-    echo "No existing config found, running openclaw onboard..."
+    echo "No existing config found, creating minimal default config..."
+    mkdir -p "$CONFIG_DIR"
+    echo '{}' > "$CONFIG_FILE"
+    echo "Minimal config created."
+fi
 
-    AUTH_ARGS=""
-    if [ -n "$CLOUDFLARE_AI_GATEWAY_API_KEY" ] && [ -n "$CF_AI_GATEWAY_ACCOUNT_ID" ] && [ -n "$CF_AI_GATEWAY_GATEWAY_ID" ]; then
-        AUTH_ARGS="--auth-choice cloudflare-ai-gateway-api-key \
-            --cloudflare-ai-gateway-account-id $CF_AI_GATEWAY_ACCOUNT_ID \
-            --cloudflare-ai-gateway-gateway-id $CF_AI_GATEWAY_GATEWAY_ID \
-            --cloudflare-ai-gateway-api-key $CLOUDFLARE_AI_GATEWAY_API_KEY"
-    elif [ -n "$ANTHROPIC_API_KEY" ]; then
-        AUTH_ARGS="--auth-choice apiKey --anthropic-api-key $ANTHROPIC_API_KEY"
-    elif [ -n "$OPENAI_API_KEY" ]; then
-        AUTH_ARGS="--auth-choice openai-api-key --openai-api-key $OPENAI_API_KEY"
-    elif [ -n "$GOOGLE_GENERATIVE_AI_API_KEY" ]; then
-        AUTH_ARGS="--auth-choice google-generative-ai-api-key --google-generative-ai-api-key $GOOGLE_GENERATIVE_AI_API_KEY"
-    fi
-
-    openclaw onboard --non-interactive --accept-risk \
-        --mode local \
-        $AUTH_ARGS \
-        --gateway-port 18789 \
-        --gateway-bind lan \
-        --skip-channels \
-        --skip-skills \
-        --skip-health
-
-    echo "Onboard completed"
-else
-    echo "Using existing config"
+# Export Google/Gemini keys for the runtime to pick up automatically
+if [ -n "$GOOGLE_GENERATIVE_AI_API_KEY" ]; then
+    export GOOGLE_API_KEY="$GOOGLE_GENERATIVE_AI_API_KEY"
+    export GEMINI_API_KEY="$GOOGLE_GENERATIVE_AI_API_KEY"
+    echo "Exported GOOGLE_API_KEY and GEMINI_API_KEY from secret."
 fi
 
 # ============================================================
@@ -260,6 +246,17 @@ if (process.env.SLACK_BOT_TOKEN && process.env.SLACK_APP_TOKEN) {
         appToken: process.env.SLACK_APP_TOKEN,
         enabled: true,
     };
+}
+
+// Google configuration (Force Gemini default if key is present but no model set)
+if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+    config.agents = config.agents || {};
+    config.agents.defaults = config.agents.defaults || {};
+    // Force set default model to ensure we use the correct version
+    if (!process.env.CF_AI_GATEWAY_MODEL) {
+        config.agents.defaults.model = { primary: 'google/gemini-2.5-flash-preview-09-2025' };
+        console.log('Default model forced to google/gemini-2.5-flash-preview-09-2025');
+    }
 }
 
 fs.writeFileSync(configPath, JSON.stringify(config, null, 2));

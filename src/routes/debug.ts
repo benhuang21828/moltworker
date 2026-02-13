@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../types';
 import { findExistingMoltbotProcess, waitForProcess } from '../gateway';
+import { buildEnvVars } from '../gateway/env';
 
 /**
  * Debug routes for inspecting container state
@@ -132,7 +133,14 @@ debug.get('/cli', async (c) => {
 
   try {
     const proc = await sandbox.startProcess(cmd);
-    await waitForProcess(proc, 120000);
+
+    // Default to waiting, but allow skipping for long-running processes (like start scripts)
+    if (c.req.query('wait') !== 'false') {
+      await waitForProcess(proc, 120000);
+    } else {
+      // If not waiting for exit, just wait a bit to capture startup logs
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
 
     const logs = await proc.getLogs();
     const status = proc.getStatus ? await proc.getStatus() : proc.status;
@@ -342,6 +350,7 @@ debug.get('/env', async (c) => {
   return c.json({
     has_anthropic_key: !!c.env.ANTHROPIC_API_KEY,
     has_openai_key: !!c.env.OPENAI_API_KEY,
+    has_google_key: !!c.env.GOOGLE_GENERATIVE_AI_API_KEY,
     has_gateway_token: !!c.env.MOLTBOT_GATEWAY_TOKEN,
     has_r2_access_key: !!c.env.R2_ACCESS_KEY_ID,
     has_r2_secret_key: !!c.env.R2_SECRET_ACCESS_KEY,
@@ -351,6 +360,7 @@ debug.get('/env', async (c) => {
     bind_mode: 'lan',
     cf_access_team_domain: c.env.CF_ACCESS_TEAM_DOMAIN,
     has_cf_access_aud: !!c.env.CF_ACCESS_AUD,
+    build_timestamp: new Date().toISOString(),
   });
 });
 
