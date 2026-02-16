@@ -252,12 +252,69 @@ if (process.env.SLACK_BOT_TOKEN && process.env.SLACK_APP_TOKEN) {
 if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
     config.agents = config.agents || {};
     config.agents.defaults = config.agents.defaults || {};
+
     // Force set default model to ensure we use the correct version
     if (!process.env.CF_AI_GATEWAY_MODEL) {
         config.agents.defaults.model = { primary: 'google/gemini-2.5-flash-preview-09-2025' };
         console.log('Default model forced to google/gemini-2.5-flash-preview-09-2025');
     }
 }
+
+// ============================================================
+// BOT ARMY CONFIGURATION
+// ============================================================
+config.agents = config.agents || {};
+
+// Translator: Thesis -> Instructions
+config.agents.translator = {
+    name: "Translator Bot",
+    description: "Converts investment thesis into instructions.",
+    instructions: "You are a Translator. You take an investment thesis and break it down into specific instruction sets for other bots.",
+    skills: ["google-workspace"]
+};
+
+// Monitor: Coverage -> Opportunities
+config.agents.monitor = {
+    name: "Monitor Bot",
+    description: "Monitors coverage areas for opportunities.",
+    instructions: "You are a Market Monitor. Watch your coverage area for opportunities based on the instructions provided. Check stock prices and basic data.",
+    skills: ["finance-data", "google-workspace"]
+};
+
+// Deep Researcher: Deep dive on opportunity
+config.agents.researcher = {
+    name: "Deep Researcher",
+    description: "Performs deep dives on individual opportunities.",
+    instructions: "You are a Deep Researcher. When given a target, use your browser tools to investigate thoroughly. Summarize findings in shared docs.",
+    skills: ["cloudflare-browser", "deep-research", "google-workspace"]
+};
+
+// Risk World: Global Macro
+config.agents.risk_world = {
+    name: "Global Risk Manager",
+    description: "Assesses global macro risk.",
+    instructions: "You are a Global Risk Manager. Assess the impact of world events on the thesis using deep research capabilities.",
+    skills: ["deep-research", "cloudflare-browser"]
+};
+
+// Risk Portfolio: Internal Risk
+config.agents.risk_portfolio = {
+    name: "Portfolio Risk Manager",
+    description: "Assesses portfolio-specific risk.",
+    instructions: "You are a Portfolio Risk Manager. Check if the new opportunity fits the existing portfolio bounds by reading the portfolio sheet.",
+    skills: ["google-workspace"]
+};
+
+// Scoring: Comparative Analysis
+config.agents.scoring = {
+    name: "Deal Scorer",
+    description: "Scores and compares opportunities.",
+    instructions: "You are a Deal Scorer. Compare the researched opportunity against existing positions to determine allocation.",
+    skills: ["google-workspace"]
+};
+
+console.log('Bot Army agents configured.');
+
 
 fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 console.log('Configuration patched successfully');
