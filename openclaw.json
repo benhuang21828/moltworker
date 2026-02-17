@@ -1,0 +1,9 @@
+{
+    "gateway": {
+        "mode": "local",
+        "port": 18789
+    },
+    "agents": {
+        "$include": "/root/clawd/army/army.json"
+    }
+}
