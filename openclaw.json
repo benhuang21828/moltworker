@@ -1,7 +1,12 @@
 {
     "gateway": {
         "mode": "local",
-        "port": 18789
+        "port": 18789,
+        "controlUi": {
+            "allowedOrigins": [
+                "*"
+            ]
+        }
     },
     "agents": {
         "$include": "/root/clawd/army/army.json"

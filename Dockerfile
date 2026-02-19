@@ -45,6 +45,9 @@ COPY army/ /root/clawd/army/
 # Copy main config
 COPY openclaw.json /root/.openclaw/openclaw.json
 
+COPY service-account.json /root/service-account.json
+ENV GOOGLE_APPLICATION_CREDENTIALS="/root/service-account.json"
+
 # Set working directory
 WORKDIR /root/clawd
 

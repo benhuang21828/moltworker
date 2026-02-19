@@ -1,24 +1,16 @@
 ---
 name: deep-research
-description: Conduct deep research on topics using the browser skill for multi-step investigation.
+description: Tools for deep, iterative research.
 ---
 
-# Deep Research Skill
+# Deep Research
 
-This skill allows agents to perform deep research by chaining browser actions.
+Use this tool to perform comprehensive research on a topic. It uses an autonomous search-and-summarize loop.
 
-## Usage
+## Scripts
 
-Agents configured with this skill should be given the `cloudflare-browser` skill as well.
-This skill primarily serves as a prompt/instruction set for the "Deep Researcher" agent to know how to behave.
-
-## Capabilities
-
-1.  **Search**: Use a search engine to find information.
-2.  **Navigation**: Visit resulting pages.
-3.  **Extraction**: Summarize findings from pages.
-4.  **Synthesis**: Combine info from multiple sources.
-
-## Recommended Tools
-
-- `cloudflare-browser` (Screenshot, HTML dump, navigation)
+### Research Topic
+Generate a detailed report on a topic.
+```bash
+node openclaw/skills/deep-research/scripts/research.js "Topic to research"
+```
