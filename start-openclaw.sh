@@ -14,6 +14,12 @@ if pgrep -f "openclaw gateway" > /dev/null 2>&1; then
     exit 0
 fi
 
+# MEMORY OPTIMIZATION: Set Node.js heap limit to fit in 128MB container
+export NODE_OPTIONS="--max-old-space-size=96"
+
+# Normalize gateway token from Moltbot or OpenClaw env vars
+export OPENCLAW_GATEWAY_TOKEN="${OPENCLAW_GATEWAY_TOKEN:-$MOLTBOT_GATEWAY_TOKEN}"
+
 CONFIG_DIR="/root/.openclaw"
 CONFIG_FILE="$CONFIG_DIR/openclaw.json"
 WORKSPACE_DIR="/root/clawd"
@@ -101,33 +107,21 @@ fi
 # ============================================================
 # ONBOARD (only if no config exists yet)
 # ============================================================
+# ============================================================
+# MANUAL CONFIG (Replace flaky 'openclaw onboard' wizard)
+# ============================================================
 if [ ! -f "$CONFIG_FILE" ]; then
-    echo "No existing config found, running openclaw onboard..."
+    echo "No existing config found, creating minimal default config..."
+    mkdir -p "$CONFIG_DIR"
+    echo '{}' > "$CONFIG_FILE"
+    echo "Minimal config created."
+fi
 
-    AUTH_ARGS=""
-    if [ -n "$CLOUDFLARE_AI_GATEWAY_API_KEY" ] && [ -n "$CF_AI_GATEWAY_ACCOUNT_ID" ] && [ -n "$CF_AI_GATEWAY_GATEWAY_ID" ]; then
-        AUTH_ARGS="--auth-choice cloudflare-ai-gateway-api-key \
-            --cloudflare-ai-gateway-account-id $CF_AI_GATEWAY_ACCOUNT_ID \
-            --cloudflare-ai-gateway-gateway-id $CF_AI_GATEWAY_GATEWAY_ID \
-            --cloudflare-ai-gateway-api-key $CLOUDFLARE_AI_GATEWAY_API_KEY"
-    elif [ -n "$ANTHROPIC_API_KEY" ]; then
-        AUTH_ARGS="--auth-choice apiKey --anthropic-api-key $ANTHROPIC_API_KEY"
-    elif [ -n "$OPENAI_API_KEY" ]; then
-        AUTH_ARGS="--auth-choice openai-api-key --openai-api-key $OPENAI_API_KEY"
-    fi
-
-    openclaw onboard --non-interactive --accept-risk \
-        --mode local \
-        $AUTH_ARGS \
-        --gateway-port 18789 \
-        --gateway-bind lan \
-        --skip-channels \
-        --skip-skills \
-        --skip-health
-
-    echo "Onboard completed"
-else
-    echo "Using existing config"
+# Export Google/Gemini keys for the runtime to pick up automatically
+if [ -n "$GOOGLE_GENERATIVE_AI_API_KEY" ]; then
+    export GOOGLE_API_KEY="$GOOGLE_GENERATIVE_AI_API_KEY"
+    export GEMINI_API_KEY="$GOOGLE_GENERATIVE_AI_API_KEY"
+    echo "Exported GOOGLE_API_KEY and GEMINI_API_KEY from secret."
 fi
 
 # ============================================================
@@ -168,6 +162,11 @@ if (process.env.OPENCLAW_DEV_MODE === 'true') {
     config.gateway.controlUi = config.gateway.controlUi || {};
     config.gateway.controlUi.allowInsecureAuth = true;
 }
+
+// FORCE ALLOW ORIGINS for Dashboard debugging
+config.gateway.controlUi = config.gateway.controlUi || {};
+config.gateway.controlUi.allowedOrigins = ['http://localhost:3000'];
+config.gateway.controlUi.allowInsecureAuth = true;
 
 // Legacy AI Gateway base URL override:
 // ANTHROPIC_BASE_URL is picked up natively by the Anthropic SDK,
@@ -260,6 +259,48 @@ if (process.env.SLACK_BOT_TOKEN && process.env.SLACK_APP_TOKEN) {
     };
 }
 
+// Google configuration (Force Gemini default if key is present but no model set)
+if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+    config.agents = config.agents || {};
+    config.agents.defaults = config.agents.defaults || {};
+
+    // Force set default model to ensure we use the correct version
+    if (!process.env.CF_AI_GATEWAY_MODEL) {
+        config.agents.defaults.model = { primary: 'google/gemini-2.5-flash-preview-09-2025' };
+        console.log('Default model forced to google/gemini-2.5-flash-preview-09-2025');
+    }
+}
+
+// Bot Army configuration - INLINE it to ensure it loads
+const armyPath = '/root/clawd/army/army.json';
+if (fs.existsSync(armyPath)) {
+    try {
+        const armyConfig = JSON.parse(fs.readFileSync(armyPath, 'utf8'));
+        config.agents = config.agents || {};
+        
+        // Merge defaults
+        if (armyConfig.defaults) {
+            config.agents.defaults = { ...config.agents.defaults, ...armyConfig.defaults };
+        }
+        
+        // Merge list
+        if (armyConfig.list) {
+            // ISOATION TEST: Load ONLY translator to debug resource usage/crashes
+            config.agents.list = armyConfig.list.filter(a => a.id === 'translator');
+            console.log("ISOLATION MODE: Loaded only translator agent.");
+        }
+        
+        console.log(`Inlined army configuration with ${armyConfig.list.length} agents.`);
+    } catch (e) {
+        console.error("Failed to inline army.json:", e);
+    }
+} else {
+    console.warn("army.json not found at " + armyPath);
+}
+
+console.log('Bot Army agents configured.');
+
+
 fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 console.log('Configuration patched successfully');
 EOFPATCH
@@ -267,47 +308,48 @@ EOFPATCH
 # ============================================================
 # BACKGROUND SYNC LOOP
 # ============================================================
-if r2_configured; then
-    echo "Starting background R2 sync loop..."
-    (
-        MARKER=/tmp/.last-sync-marker
-        LOGFILE=/tmp/r2-sync.log
-        touch "$MARKER"
-
-        while true; do
-            sleep 30
-
-            CHANGED=/tmp/.changed-files
-            {
-                find "$CONFIG_DIR" -newer "$MARKER" -type f -printf '%P\n' 2>/dev/null
-                find "$WORKSPACE_DIR" -newer "$MARKER" \
-                    -not -path '*/node_modules/*' \
-                    -not -path '*/.git/*' \
-                    -type f -printf '%P\n' 2>/dev/null
-            } > "$CHANGED"
-
-            COUNT=$(wc -l < "$CHANGED" 2>/dev/null || echo 0)
-
-            if [ "$COUNT" -gt 0 ]; then
-                echo "[sync] Uploading changes ($COUNT files) at $(date)" >> "$LOGFILE"
-                rclone sync "$CONFIG_DIR/" "r2:${R2_BUCKET}/openclaw/" \
-                    $RCLONE_FLAGS --exclude='*.lock' --exclude='*.log' --exclude='*.tmp' --exclude='.git/**' 2>> "$LOGFILE"
-                if [ -d "$WORKSPACE_DIR" ]; then
-                    rclone sync "$WORKSPACE_DIR/" "r2:${R2_BUCKET}/workspace/" \
-                        $RCLONE_FLAGS --exclude='skills/**' --exclude='.git/**' --exclude='node_modules/**' 2>> "$LOGFILE"
-                fi
-                if [ -d "$SKILLS_DIR" ]; then
-                    rclone sync "$SKILLS_DIR/" "r2:${R2_BUCKET}/skills/" \
-                        $RCLONE_FLAGS 2>> "$LOGFILE"
-                fi
-                date -Iseconds > "$LAST_SYNC_FILE"
-                touch "$MARKER"
-                echo "[sync] Complete at $(date)" >> "$LOGFILE"
-            fi
-        done
-    ) &
-    echo "Background sync loop started (PID: $!)"
-fi
+# DISABLED for memory optimization
+# if r2_configured; then
+#     echo "Starting background R2 sync loop..."
+#     (
+#         MARKER=/tmp/.last-sync-marker
+#         LOGFILE=/tmp/r2-sync.log
+#         touch "$MARKER"
+#
+#         while true; do
+#             sleep 30
+#
+#             CHANGED=/tmp/.changed-files
+#             {
+#                 find "$CONFIG_DIR" -newer "$MARKER" -type f -printf '%P\n' 2>/dev/null
+#                 find "$WORKSPACE_DIR" -newer "$MARKER" \
+#                     -not -path '*/node_modules/*' \
+#                     -not -path '*/.git/*' \
+#                     -type f -printf '%P\n' 2>/dev/null
+#             } > "$CHANGED"
+#
+#             COUNT=$(wc -l < "$CHANGED" 2>/dev/null || echo 0)
+#
+#             if [ "$COUNT" -gt 0 ]; then
+#                 echo "[sync] Uploading changes ($COUNT files) at $(date)" >> "$LOGFILE"
+#                 rclone sync "$CONFIG_DIR/" "r2:${R2_BUCKET}/openclaw/" \
+#                     $RCLONE_FLAGS --exclude='*.lock' --exclude='*.log' --exclude='*.tmp' --exclude='.git/**' 2>> "$LOGFILE"
+#                 if [ -d "$WORKSPACE_DIR" ]; then
+#                     rclone sync "$WORKSPACE_DIR/" "r2:${R2_BUCKET}/workspace/" \
+#                         $RCLONE_FLAGS --exclude='skills/**' --exclude='.git/**' --exclude='node_modules/**' 2>> "$LOGFILE"
+#                 fi
+#                 if [ -d "$SKILLS_DIR" ]; then
+#                     rclone sync "$SKILLS_DIR/" "r2:${R2_BUCKET}/skills/" \
+#                         $RCLONE_FLAGS 2>> "$LOGFILE"
+#                 fi
+#                 date -Iseconds > "$LAST_SYNC_FILE"
+#                 touch "$MARKER"
+#                 echo "[sync] Complete at $(date)" >> "$LOGFILE"
+#             fi
+#         done
+#     ) &
+#     echo "Background sync loop started (PID: $!)"
+# fi
 
 # ============================================================
 # START GATEWAY

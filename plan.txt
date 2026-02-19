@@ -1,0 +1,45 @@
+# Implementation Plan - OpenClaw Bot Army
+
+## Goal Description
+Create a coordinated team of "OpenClaw bots" (agents) to mimic a hedge fund analyst team. The system will include specialized agents for translation, monitoring, deep research, risk management, and scoring. They will share access to Google Docs, Sheets, and financial data.
+
+## User Review Required
+*   [ ] API Keys/Permissions for Google Services and Financial Data providers.
+*   [ ] Specific "Deep Research" tool integration details.
+
+## Proposed Changes
+
+### Configuration Management
+*   **Modify `start-openclaw.sh`**: Update the configuration patching section to inject the specific agent definitions into `openclaw.json`. This ensures the bots are available upon startup/deployment.
+    *   Define `translator`, `monitor`, `researcher`, `risk-world`, `risk-portfolio`, `scoring` agents in the patch script.
+
+### New Skills (Tooling)
+*   **Google Workspace Skill** (`skills/google-workspace`):
+    *   `SKILL.md`: Instructions for using the scripts.
+    *   `scripts/read_doc.js`: Read content from Google Docs.
+    *   `scripts/write_doc.js`: Append/Write to Google Docs.
+    *   `scripts/read_sheet.js`: Read data from Google Sheets.
+    *   `scripts/write_sheet.js`: Write data to Google Sheets.
+*   **Finance Data Skill** (`skills/finance-data`):
+    *   `SKILL.md`: Instructions.
+    *   `scripts/get_stock_price.js`: Fetch stock data.
+    *   `scripts/get_edgar_filing.js`: Fetch SEC filings.
+*   **Deep Research Skill** (`skills/deep-research`):
+    *   `SKILL.md`: Instructions leveraging the existing `cloudflare-browser` skill for deep web scraping and analysis.
+
+### Agent Definitions (in `start-openclaw.sh` patch)
+*   **Translator**: "You are a Translator. Convert investment thesis into actionable bot instructions..."
+*   **Monitor**: "You are a Market Monitor. Watch your coverage area for..."
+*   **Deep Researcher**: "You are a Deep Researcher. Use browser tools to investigate..."
+*   **Risk (World)**: "You are a Global Risk Manager..."
+*   **Risk (Portfolio)**: "You are a Portfolio Risk Manager..."
+*   **Scoring**: "You are a Deal Scorer. Compare new opportunities..."
+
+## Verification Plan
+*   **Configuration Check**: Deploy and verify `openclaw.json` contains the new agents.
+*   **Skill Availability**: Verify the new skills are present in the `skills` directory inside the container.
+*   **Manual Workflow Test**:
+    1.  Trigger the **Translator** with a mock thesis.
+    2.  Check for output (instructions).
+    3.  Trigger **Deep Researcher** with a mock target.
+    4.  Verify it uses `cloudflare-browser` or `deep-research` skill.

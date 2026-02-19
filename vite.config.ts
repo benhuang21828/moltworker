@@ -11,4 +11,7 @@ export default defineConfig({
 			persistState: false,
 		}),
 	],
+	build: {
+		minify: false,
+	},
 })
