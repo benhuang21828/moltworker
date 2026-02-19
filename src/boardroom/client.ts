@@ -14,7 +14,7 @@ export class BoardroomClient {
         this.docId = docId;
         this.auth = new GoogleAuth(email, privateKey, [
             "https://www.googleapis.com/auth/documents",
-            "https://www.googleapis.com/auth/drive.readonly", // For watching changes
+            "https://www.googleapis.com/auth/drive", // Full drive access for creation/listing
         ]);
     }
 
@@ -81,6 +81,74 @@ export class BoardroomClient {
         const timestamp = new Date().toISOString();
         const message = `[${timestamp}] [${sender}]: ${content}`;
         await this.append(message);
+    }
+
+    // New: Create a document in a specific folder
+    async createDocument(title: string, content: string, folderId?: string): Promise<{ id: string, url: string }> {
+        // 1. Create the Doc
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const finalTitle = `Molt-Fund-Research-[${timestamp}] - ${title}`;
+
+        const createUrl = "https://docs.googleapis.com/v1/documents";
+        const createRes = await this.fetchWithAuth(createUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: finalTitle })
+        });
+        const doc: any = await createRes.json();
+        const docId = doc.documentId;
+
+        // 2. Insert Initial Content
+        if (content) {
+            const updateUrl = `https://docs.googleapis.com/v1/documents/${docId}:batchUpdate`;
+            await this.fetchWithAuth(updateUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    requests: [{
+                        insertText: {
+                            endOfSegmentLocation: { segmentId: "" },
+                            text: content + "\n"
+                        }
+                    }]
+                })
+            });
+        }
+
+        // 3. Move to Folder (if provided)
+        if (folderId) {
+            // Drive API v3: update file parents
+            // First get current parents
+            const fileUrl = `https://www.googleapis.com/drive/v3/files/${docId}?fields=parents`;
+            const fileRes = await this.fetchWithAuth(fileUrl);
+            const fileData: any = await fileRes.json();
+            const previousParents = fileData.parents ? fileData.parents.join(",") : "";
+
+            const moveUrl = `https://www.googleapis.com/drive/v3/files/${docId}?addParents=${folderId}&removeParents=${previousParents}`;
+            await this.fetchWithAuth(moveUrl, { method: "PATCH" });
+        }
+
+        return {
+            id: docId,
+            url: `https://docs.google.com/document/d/${docId}/edit`
+        };
+    }
+
+    // New: List documents in a folder
+    async listDocuments(folderId: string): Promise<{ id: string, name: string, url: string }[]> {
+        if (!folderId) return [];
+
+        const query = `'${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`;
+        const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name)&orderBy=createdTime desc`;
+
+        const res = await this.fetchWithAuth(url);
+        const data: any = await res.json();
+
+        return (data.files || []).map((f: any) => ({
+            id: f.id,
+            name: f.name,
+            url: `https://docs.google.com/document/d/${f.id}/edit`
+        }));
     }
 
     // Simple parser to find messages

@@ -16,6 +16,7 @@ export interface Env {
     // Tool Config
     GOOGLE_CX?: string;
     GOOGLE_API_KEY?: string;
+    GOOGLE_DRIVE_FOLDER_ID?: string;
 }
 
 export default {

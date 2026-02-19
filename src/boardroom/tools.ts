@@ -107,4 +107,45 @@ export const StockDataTool: Tool = {
     }
 };
 
-export const TOOLS = [GoogleSearchTool, StockDataTool];
+
+
+export const CreateDocTool: Tool = {
+    name: "create_document",
+    description: "Create a new Google Doc for a specific thesis or report. Returns the URL.",
+    parameters: {
+        type: "object",
+        properties: {
+            title: {
+                type: "string",
+                description: "The title of the document (e.g., 'NVDA Thesis')."
+            },
+            content: {
+                type: "string",
+                description: "Initial content for the document."
+            }
+        },
+        required: ["title"]
+    },
+    execute: async (args: { title: string, content: string }, env: Env) => {
+        // We need to instantiate the client here because it's not passed in
+        // Note: We import BoardroomClient dynamically or assume it's available?
+        // tools.ts is in the same folder as client.ts, so we can import it.
+        // But we need to make sure we don't have circular dependency issues if client uses tools (it doesn't).
+
+        const { BoardroomClient } = require("./client");
+        const client = new BoardroomClient(
+            env.GOOGLE_DOC_ID,
+            env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+            env.GOOGLE_PRIVATE_KEY
+        );
+
+        try {
+            const result = await client.createDocument(args.title, args.content || "", env.GOOGLE_DRIVE_FOLDER_ID);
+            return `Document created: ${result.url}`;
+        } catch (e: any) {
+            return `Failed to create document: ${e.message}`;
+        }
+    }
+};
+
+export const TOOLS = [GoogleSearchTool, StockDataTool, CreateDocTool];
