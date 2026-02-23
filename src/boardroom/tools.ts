@@ -9,7 +9,7 @@ export interface Tool {
 
 export const GoogleSearchTool: Tool = {
     name: "google_search",
-    description: "Search Google for information, news, or data. Use this for deep research.",
+    description: "Search DuckDuckGo (web) for information, news, or data. Use this for deep research.",
     parameters: {
         type: "object",
         properties: {
@@ -21,30 +21,40 @@ export const GoogleSearchTool: Tool = {
         required: ["query"]
     },
     execute: async (args: { query: string }, env: Env) => {
-        if (!env.GOOGLE_CX || !env.GEMINI_API_KEY) {
-            // Fallback: Using GEMINI_API_KEY as Google API Key is common if it's from same project? 
-            // Actually Internal doc says we need GOOGLE_API_KEY. 
-            // Let's use GEMINI_API_KEY as a fallback or assume it's same param if not distinct.
-            // But Custom Search is a different API.
-            // We will check for GOOGLE_API_KEY in env, if not, try GEMINI_API_KEY.
-            // But actually, Custom Search API key is usually distinct from pure Gemini AI Studio key, 
-            // although an API Key from Google Cloud Console can work for both if enabled.
-        }
-
-        const apiKey = env.GOOGLE_API_KEY || env.GEMINI_API_KEY;
-        const url = `https://customsearch.googleapis.com/customsearch/v1?key=${apiKey}&cx=${env.GOOGLE_CX}&q=${encodeURIComponent(args.query)}`;
-
         try {
-            const res = await fetch(url);
-            if (!res.ok) {
-                return `Error searching Google: ${res.status} ${res.statusText}`;
-            }
-            const data: any = await res.json();
-            if (!data.items || data.items.length === 0) return "No results found.";
+            const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(args.query)}`;
+            const res = await fetch(url, {
+                headers: {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+                }
+            });
 
-            return data.items.slice(0, 5).map((item: any) =>
-                `- [${item.title}](${item.link})\n  ${item.snippet}`
-            ).join("\n\n");
+            if (!res.ok) {
+                return `Search failed: ${res.status} ${res.statusText}`;
+            }
+
+            const html = await res.text();
+
+            const results: string[] = [];
+            // Basic regex to extract results from DuckDuckGo HTML version
+            const snippetRegex = /<a class="result__snippet[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+            let match;
+
+            while ((match = snippetRegex.exec(html)) !== null && results.length < 5) {
+                let link = match[1];
+                if (link.startsWith('//duckduckgo.com/l/?')) {
+                    try {
+                        const urlObj = new URL('https:' + link);
+                        link = decodeURIComponent(urlObj.searchParams.get('uddg') || link);
+                    } catch (e) { }
+                }
+                const snippet = match[2].replace(/<\/?[^>]+(>|$)/g, "").trim();
+                results.push(`- [Link](${link})\n  ${snippet}`);
+            }
+
+            if (results.length === 0) return "No results found.";
+
+            return results.join("\n\n");
         } catch (e: any) {
             return `Search failed: ${e.message}`;
         }
@@ -109,43 +119,29 @@ export const StockDataTool: Tool = {
 
 
 
-export const CreateDocTool: Tool = {
-    name: "create_document",
-    description: "Create a new Google Doc for a specific thesis or report. Returns the URL.",
+// CreateDocTool removed due to Service Account 0-byte quota restrictions
+export const GetHoldingsTool: Tool = {
+    name: "get_holdings",
+    description: "Get the current portfolio holdings from the R2 bucket.",
     parameters: {
         type: "object",
-        properties: {
-            title: {
-                type: "string",
-                description: "The title of the document (e.g., 'NVDA Thesis')."
-            },
-            content: {
-                type: "string",
-                description: "Initial content for the document."
-            }
-        },
-        required: ["title"]
+        properties: {},
     },
-    execute: async (args: { title: string, content: string }, env: Env) => {
-        // We need to instantiate the client here because it's not passed in
-        // Note: We import BoardroomClient dynamically or assume it's available?
-        // tools.ts is in the same folder as client.ts, so we can import it.
-        // But we need to make sure we don't have circular dependency issues if client uses tools (it doesn't).
-
-        const { BoardroomClient } = require("./client");
-        const client = new BoardroomClient(
-            env.GOOGLE_DOC_ID,
-            env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-            env.GOOGLE_PRIVATE_KEY
-        );
-
+    execute: async (_args: any, env: Env) => {
+        if (!env.HOLDINGS) {
+            return "Error: HOLDINGS R2 bucket not bound.";
+        }
         try {
-            const result = await client.createDocument(args.title, args.content || "", env.GOOGLE_DRIVE_FOLDER_ID);
-            return `Document created: ${result.url}`;
+            const object = await env.HOLDINGS.get("holdings.csv");
+            if (object === null) {
+                return "No holdings file found.";
+            }
+            const text = await object.text();
+            return text;
         } catch (e: any) {
-            return `Failed to create document: ${e.message}`;
+            return `Failed to fetch holdings: ${e.message}`;
         }
     }
 };
 
-export const TOOLS = [GoogleSearchTool, StockDataTool, CreateDocTool];
+export const TOOLS = [GoogleSearchTool, StockDataTool, GetHoldingsTool];

@@ -4,6 +4,7 @@ import { GeminiClient, GeminiMessage } from "./gemini-client";
 export interface Env {
     // Secrets
     GOOGLE_DOC_ID: string;
+    HOLDINGS: R2Bucket;
     GOOGLE_SERVICE_ACCOUNT_EMAIL: string;
     GOOGLE_PRIVATE_KEY: string;
     GEMINI_API_KEY: string;
@@ -38,8 +39,34 @@ export default {
 import { TOOLS } from "./tools";
 
 async function runAgentLoop(env: Env) {
+    let activeDocId = env.GOOGLE_DOC_ID; // Fallback to env default
+
+    // Fetch config early to get active_doc_id AND monitor status
+    let config: any = null;
+    try {
+        if (env.HOLDINGS) {
+            const configObj = await env.HOLDINGS.get("config.json");
+            if (configObj) {
+                config = await configObj.json();
+                console.log("R2 Config successfully parsed:", JSON.stringify(config));
+                if (config?.active_doc_id) {
+                    activeDocId = config.active_doc_id;
+                    console.log("activeDocId set from R2:", activeDocId);
+                }
+            } else {
+                console.log("R2 config.json not found in bucket.");
+            }
+        } else {
+            console.log("env.HOLDINGS binding is missing/undefined in worker.");
+        }
+    } catch (e) {
+        console.error("Failed to read config.json from R2:", e);
+    }
+
+    console.log(`Agent Boot: Name=${env.AGENT_NAME}, ID=${env.AGENT_ID}, ActiveDocId=${activeDocId}`);
+
     const boardroom = new BoardroomClient(
-        env.GOOGLE_DOC_ID,
+        activeDocId,
         env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
         env.GOOGLE_PRIVATE_KEY
     );
@@ -57,6 +84,7 @@ async function runAgentLoop(env: Env) {
         }
 
         const lastMsg = messages[messages.length - 1];
+        console.log(`Parsed Last Message: Sender="${lastMsg.sender}", TargetId="${env.AGENT_ID}", TargetName="${env.AGENT_NAME}", Content="${lastMsg.content.slice(0, 50)}..."`);
 
         // 2. Decide if we should reply
         // Check if message is from me
@@ -65,10 +93,23 @@ async function runAgentLoop(env: Env) {
             return;
         }
 
+        // Monitor Control Logic
+        if (env.AGENT_ID === 'monitor') {
+            if (config && config.monitor_active === false) {
+                console.log("Monitor is disabled in config.json. Sleeping.");
+                return;
+            }
+        }
+
+
         const mentionRegex = new RegExp(`@(${env.AGENT_NAME}|${env.AGENT_ID})`, 'i');
         const isMentioned = mentionRegex.test(lastMsg.content);
 
-        if (lastMsg.sender !== "User" && !isMentioned) {
+        // Only the Translator is allowed to respond to User messages without an explicit @mention.
+        // All other agents MUST be explicitly mentioned to wake up.
+        const isTranslatorHandlingUser = lastMsg.sender === "User" && (env.AGENT_ID === "translator" || env.AGENT_NAME === "Translator");
+
+        if (!isMentioned && !isTranslatorHandlingUser) {
             console.log(`Message not for me (Sender: ${lastMsg.sender}, Content: ${lastMsg.content})`);
             return;
         }
@@ -76,10 +117,13 @@ async function runAgentLoop(env: Env) {
         // 3. Generate Response (Loop for tools)
         console.log(`Replying to ${lastMsg.sender}...`);
 
-        let history: GeminiMessage[] = messages.slice(-10).map(m => ({
-            role: m.sender === "User" ? "user" : "model",
-            parts: [{ text: `[${m.sender}]: ${m.content}` }]
-        }));
+        let history: GeminiMessage[] = messages.slice(-10).map(m => {
+            const isMe = m.sender === env.AGENT_NAME || m.sender === env.AGENT_ID;
+            return {
+                role: isMe ? "model" : "user",
+                parts: [{ text: `[${m.sender}]: ${m.content}` }]
+            };
+        });
 
         const toolsForGemini = TOOLS.map(t => ({
             name: t.name,

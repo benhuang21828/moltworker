@@ -68,6 +68,11 @@
 		{
 			"binding": "MOLTBOT_BUCKET",
 			"bucket_name": "openclaw-data-v2"
+		},
+		{
+			"bucket_name": "molt-holdings",
+			"binding": "molt_holdings",
+			"remote": true
 		}
 	],
 	// Browser Rendering binding for CDP shim

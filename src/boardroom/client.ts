@@ -151,39 +151,54 @@ export class BoardroomClient {
         }));
     }
 
-    // Simple parser to find messages
+    // Robust state-machine parser to handle multi-line Google Doc paragraphs
     parseMessages(fullText: string): BoardroomMessage[] {
-        const lines = fullText.split("\n");
         const messages: BoardroomMessage[] = [];
 
-        // Regex 1: [TIMESTAMP] [SENDER]: CONTENT
-        const fullRegex = /^\[(.*?)\].*?\[(.*?)\].*?: (.*)$/;
-        // Regex 2: [SENDER]: CONTENT (No timestamp)
-        const shortRegex = /^\[(.*?)\].*?: (.*)$/;
+        // Google Docs often inserts vertical tabs (\u000b) or weird carriage returns. Normalize them.
+        const normalizedText = fullText.replace(/\u000B/g, '\n');
+        const lines = normalizedText.split('\n');
+
+        let currentMsg: BoardroomMessage | null = null;
+
+        // Regex to identify the start of a NEW message
+        // Format: [2026-02-23T17:38:34.858Z] [Translator]: Okay team...
+        const startRegex = /^\[(.*?)\] \[(.*?)\]: (.*)$/;
+        const legacyRegex = /^\[(.*?)\].*?: (.*)$/;
 
         for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
+            const match = line.match(startRegex);
+            const legacyMatch = line.match(legacyRegex);
 
-            let match = trimmed.match(fullRegex);
             if (match) {
-                messages.push({
+                // Save the previous message before starting a new one
+                if (currentMsg) messages.push(currentMsg);
+
+                currentMsg = {
                     timestamp: match[1],
                     sender: match[2],
-                    content: match[3].trim(),
-                });
-                continue;
-            }
+                    content: match[3].trim()
+                };
+            } else if (legacyMatch && !legacyMatch[0].includes("] [")) {
+                // Save the previous message
+                if (currentMsg) messages.push(currentMsg);
 
-            match = trimmed.match(shortRegex);
-            if (match) {
-                messages.push({
+                currentMsg = {
                     timestamp: new Date().toISOString(),
-                    sender: match[1],
-                    content: match[2].trim(),
-                });
+                    sender: legacyMatch[1],
+                    content: legacyMatch[2].trim()
+                };
+            } else if (currentMsg && line.trim() !== '') {
+                // If this line doesn't start a new message, it belongs to the current multi-line message
+                currentMsg.content += '\n' + line.trim();
             }
         }
+
+        // Push the very last message in the file
+        if (currentMsg) {
+            messages.push(currentMsg);
+        }
+
         return messages;
     }
 }

@@ -1,7 +1,6 @@
 name: Translator
-description: Converts thesis to instructions
-model: google/gemini-2.5-flash-preview-09-2025
-systemPrompt: |
-  $include(SOUL.md)
-  
-  $include(AGENTS.md)
+model: gemini-2.0-flash-exp
+
+# Includes
+$include(SOUL.md)
+$include(AGENTS.md)
